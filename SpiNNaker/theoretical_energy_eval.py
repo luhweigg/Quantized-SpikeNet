@@ -287,7 +287,11 @@ def load_state_dict(weights_path):
         if isinstance(checkpoint, dict) and key in checkpoint:
             checkpoint = checkpoint[key]
             break
-    return {(k.removeprefix("module.")): v for k, v in checkpoint.items()}
+    prefix = "module."
+    return {
+        (k[len(prefix) :] if k.startswith(prefix) else k): v
+        for k, v in checkpoint.items()
+    }
 
 
 def resolve_path(path, plan_dir):

@@ -50,7 +50,7 @@ tar czf sands_bundle.tar.gz SpiNNaker src configs spinnaker_plan.json spinnaker_
 | 6 | Accuracy and reliability table, list of runs to redo | < 1 min |
 | 7 | Physical energy and final table | < 1 min |
 
-A model must fit on one SpiNN-5 board (700 cores and 30 million synapses at most). In practice only the MLP and small CNN models of N-MNIST, S-MNIST, SHD and SSC fit, hence the list `DATASETS` of the notebook; larger models are reported as `TOO_LARGE` and keep only their theoretical energy.
+By default a model must fit in the budget of one SpiNN-5 board (700 cores and 30 million synapses); larger models are reported as `TOO_LARGE` and keep only their theoretical energy. `--n-boards N` reserves N boards and multiplies both budgets by N.
 
 The SpiNNaker results were obtained with a time scale factor of 30 for every run (72 runs: 6 networks × 3 `Vth` × 4 `T`, 30 samples each).
 
@@ -61,9 +61,12 @@ The SpiNNaker results were obtained with a time scale factor of 30 for every run
 | `--plan` | `spinnaker_plan.json` | Evaluation plan |
 | `--results-dir` | `results_spinnaker` | Output folder |
 | `--dataset`, `--architecture`, `--limit` | all | Restrict the runs of the plan |
+| `--run-id` | all | Only these runs (`<dataset>_<architecture>_T<T>_Vth<Vth>`, several allowed) |
 | `--emulate` | off | Do not use the board: convert and emulate only |
 | `--time-scale-factor` | `30` | Slow-down of the board (integer from 1 to 200), or `auto` for the minimum estimated per run |
-| `--max-cores` | `700` | Core budget (a SpiNN-5 board has about 750 usable cores) |
+| `--n-boards` | automatic | Number of boards to reserve (`n_boards_required` of `sim.setup`); without it, sPyNNaker sizes the allocation from the network |
+| `--max-cores` | `700` per board | Core budget (a SpiNN-5 board has about 750 usable cores) |
+| `--max-synapses` | `30 000 000` per board | Synapse budget, which bounds the memory used to build the network |
 | `--max-spike-buffer` | `8192` | Largest input buffer per core, in spikes |
 | `--retry-unreliable` | off | Also rerun successful runs whose `reliable` is `False` |
 | `--no-bitplane` | off | Send input counts as one packet per event (see below) |
@@ -101,7 +104,8 @@ Main columns of `summary_benchmark.csv`:
 | `agreement_fixed_point_pct` | Share of samples for which the board gives the same answer as the fixed-point emulation |
 | `lost_input_packets`, `late_spikes`, `timer_overruns`, `router_lost_packets` | Losses read from the sPyNNaker provenance (`late_by_population` details the late spikes per layer) |
 | `reliable` | `True` when all the loss counters above are zero |
-| `time_scale_factor`, `needed_time_scale_factor`, `n_cores`, `min_neurons_per_core`, `input_bits` | Deployment settings of the run |
+| `time_scale_factor`, `needed_time_scale_factor`, `n_cores`, `min_neurons_per_core`, `input_bits`, `n_boards` | Deployment settings of the run |
+| `convert_s`, `emulate_s`, `deploy_s`, `peak_ram_gb` | Time spent converting, emulating and running on the board (mapping and loading included), and peak memory of the process since it started |
 
 A run is valid when `reliable` is `True` and `agreement_fixed_point_pct` is at least 90 %.
 

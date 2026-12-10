@@ -32,9 +32,11 @@ def parse_run_folder(run_folder):
     parts = run_folder.split("_")
     if len(parts) < 4 or parts[0] != "run":
         return None
+    if not parts[2].startswith("T") or not parts[3].startswith("Vth"):
+        return None
     try:
-        t_val = int(parts[2].removeprefix("T"))
-        vth_val = float(parts[3].removeprefix("Vth"))
+        t_val = int(parts[2][len("T") :])
+        vth_val = float(parts[3][len("Vth") :])
     except ValueError:
         return None
     if t_val not in VALID_T or vth_val not in VALID_VTH:

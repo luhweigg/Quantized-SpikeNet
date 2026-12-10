@@ -62,10 +62,17 @@ SUMMARY_COLUMNS = [
     "provenance_source",
     "input_bits",
     "late_by_population",
+    "n_boards",
+    "peak_ram_gb",
+    "convert_s",
+    "emulate_s",
+    "deploy_s",
 ]
 
 DT = 1.0
 TIME_SCALE_FACTOR = 30
+CORES_PER_BOARD = 700
+SYNAPSES_PER_BOARD = 30_000_000
 TAU_M = 1.0 / math.log(2.0)
 REST_STEPS = 16
 POOL_THRESHOLD = 0.5
@@ -701,11 +708,21 @@ def delta_neuron_model(sim):
     )
 
 
-def deploy(spec, x, time_scale_factor, shifts, buffer_sizes, core_sizes):
+def peak_ram_gb():
+    """Pic de mémoire du processus depuis son lancement, en Go (Linux)."""
+    try:
+        import resource
+    except ImportError:
+        return ""
+    return round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024**2, 2)
+
+
+def deploy(spec, x, time_scale_factor, shifts, buffer_sizes, core_sizes, n_boards=None):
     """
     Exécute le réseau sur la carte ; retourne les spikes comptés par échantillon, la
     durée simulée et les compteurs de pertes relevés dans la provenance.
     core_sizes : {population: neurones par cœur} (128 si absent).
+    n_boards : nombre de cartes à réserver ; None laisse sPyNNaker le déduire du réseau.
     """
     import pyNN.spiNNaker as sim
 
@@ -725,7 +742,8 @@ def deploy(spec, x, time_scale_factor, shifts, buffer_sizes, core_sizes):
         float(s * window + k) for s in range(n_samples) for k in range(time_steps)
     ]
 
-    sim.setup(timestep=DT, time_scale_factor=time_scale_factor)
+    setup_options = {"n_boards_required": n_boards} if n_boards else {}
+    sim.setup(timestep=DT, time_scale_factor=time_scale_factor, **setup_options)
     enable_provenance()
     sim.set_number_of_neurons_per_core(sim.SpikeSourceArray, INPUT_NEURONS_PER_CORE)
     cell_type = delta_neuron_model(sim)
@@ -897,9 +915,15 @@ def evaluate_entry(entry, plan_dir, get_model, args):
     model.load_state_dict(tee.load_state_dict(weights_path), strict=True)
     model.eval()
 
+    step_start = time.time()
     spec = convert_model(model, spatial_shape, args.max_synapses)
     neurons, synapses, cores = network_size(spec)
-    row.update(total_neurons=neurons, total_synapses=synapses)
+    row.update(
+        total_neurons=neurons,
+        total_synapses=synapses,
+        n_boards=args.n_boards or "",
+        convert_s=round(time.time() - step_start, 1),
+    )
     if cores > args.max_cores or synapses > args.max_synapses:
         raise TooLarge(f"{cores} cœurs et {synapses} synapses nécessaires")
 
@@ -918,6 +942,7 @@ def evaluate_entry(entry, plan_dir, get_model, args):
         spec, x_hw, n_bits = bitplane_input(spec, x)
     row["input_bits"] = n_bits
 
+    step_start = time.time()
     logits, peaks, bursts, loads = emulate(spec, x_hw)
     emulated = logits.argmax(axis=1)
     row["accuracy_emulated_pct"] = round(100.0 * float((emulated == labels).mean()), 2)
@@ -928,6 +953,8 @@ def evaluate_entry(entry, plan_dir, get_model, args):
     }
     fixed = emulate(spec, x_hw, shifts)[0].argmax(axis=1)
     row["accuracy_fixed_point_pct"] = round(100.0 * float((fixed == labels).mean()), 2)
+    row["emulate_s"] = round(time.time() - step_start, 1)
+    row["peak_ram_gb"] = peak_ram_gb()
 
     needed = needed_time_scale_factor(
         spec, loads, args.cost_per_event_us, args.cost_per_spike_us, args.max_cores
@@ -988,9 +1015,18 @@ def evaluate_entry(entry, plan_dir, get_model, args):
     if args.emulate:
         predictions, status = fixed, "EMULATED"
     else:
+        step_start = time.time()
         counts, run_time, losses = deploy(
-            spec, x_hw, time_scale_factor, shifts, buffer_sizes, core_sizes
+            spec,
+            x_hw,
+            time_scale_factor,
+            shifts,
+            buffer_sizes,
+            core_sizes,
+            args.n_boards,
         )
+        row["deploy_s"] = round(time.time() - step_start, 1)
+        row["peak_ram_gb"] = peak_ram_gb()
         predictions = readout_logits(spec, counts, time_steps).argmax(axis=1)
         row["sim_time_ms"] = run_time
         row.update(losses)
@@ -1041,6 +1077,18 @@ def main(argv=None):
     parser.add_argument("--architecture", default=None)
     parser.add_argument("--limit", type=int, default=None)
     parser.add_argument(
+        "--run-id",
+        nargs="+",
+        default=None,
+        help="Ne traiter que ces runs (<dataset>_<architecture>_T<T>_Vth<Vth>)",
+    )
+    parser.add_argument(
+        "--n-boards",
+        type=int,
+        default=None,
+        help="Cartes à réserver ; multiplie aussi les budgets de cœurs et de synapses",
+    )
+    parser.add_argument(
         "--emulate",
         action="store_true",
         help="Ne pas utiliser la carte : émuler le réseau converti en logiciel",
@@ -1053,10 +1101,15 @@ def main(argv=None):
     parser.add_argument(
         "--max-cores",
         type=int,
-        default=700,
-        help="Budget de cœurs (une carte SpiNN-5 en offre environ 750 utilisables)",
+        default=None,
+        help=f"Budget de cœurs ({CORES_PER_BOARD} par carte par défaut)",
     )
-    parser.add_argument("--max-synapses", type=int, default=30_000_000)
+    parser.add_argument(
+        "--max-synapses",
+        type=int,
+        default=None,
+        help=f"Budget de synapses ({SYNAPSES_PER_BOARD:_} par carte par défaut)",
+    )
     parser.add_argument(
         "--max-spike-buffer",
         type=int,
@@ -1102,6 +1155,14 @@ def main(argv=None):
             f"de 1 à {MAX_TIME_SCALE_FACTOR}."
         )
 
+    if args.n_boards is not None and args.n_boards < 1:
+        parser.error("--n-boards doit être au moins 1.")
+    boards = args.n_boards or 1
+    if args.max_cores is None:
+        args.max_cores = CORES_PER_BOARD * boards
+    if args.max_synapses is None:
+        args.max_synapses = SYNAPSES_PER_BOARD * boards
+
     results_dir = args.results_dir
     results_dir.mkdir(parents=True, exist_ok=True)
     summary_path = results_dir / (
@@ -1111,12 +1172,20 @@ def main(argv=None):
     if summary_path.is_file():
         with open(summary_path, newline="", encoding="utf-8") as f:
             reader = csv.DictReader(f)
-            if reader.fieldnames != SUMMARY_COLUMNS:
+            rows = list(reader)
+            if not set(reader.fieldnames or []) <= set(SUMMARY_COLUMNS):
                 raise SystemExit(
                     f"{summary_path} a été écrit par une autre version du script : "
                     "choisir un autre --results-dir."
                 )
-            last = {r["run_id"]: r for r in reader}
+        if reader.fieldnames != SUMMARY_COLUMNS:
+            upgraded = summary_path.with_suffix(".csv.tmp")
+            with open(upgraded, "w", newline="", encoding="utf-8") as f:
+                writer = csv.DictWriter(f, fieldnames=SUMMARY_COLUMNS, restval="")
+                writer.writeheader()
+                writer.writerows(rows)
+            os.replace(upgraded, summary_path)
+        last = {r["run_id"]: r for r in rows}
         done = {
             run_id
             for run_id, r in last.items()
@@ -1138,6 +1207,7 @@ def main(argv=None):
         for e in plan
         if args.dataset in (None, e["dataset"])
         and args.architecture in (None, e["architecture"])
+        and (args.run_id is None or tee.run_id_of(e) in args.run_id)
         and tee.run_id_of(e) not in done
     ][: args.limit]
 

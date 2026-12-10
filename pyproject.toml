@@ -29,3 +29,7 @@ dev = [
     "pytest>=9.2.0",
     "ruff>=0.15.20",
 ]
+
+[tool.ruff]
+# Le serveur d’entraînement tourne en Python 3.8 : ruff ne doit pas imposer de syntaxe plus récente.
+target-version = "py38"

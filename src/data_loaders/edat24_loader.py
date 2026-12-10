@@ -29,15 +29,16 @@ class EDAT24(Dataset):
     def __getitem__(self, idx):
         file_path, label = self.samples[idx]
         events = np.load(file_path)
-        frames = torch.zeros((self.time_steps, 2, 64, 64), dtype=torch.float32)
+        frames = np.zeros((self.time_steps, 2, 64, 64), dtype=np.float32)
 
-        if len(events) == 0:
-            return frames, label
+        if events.ndim != 2 or 4 not in events.shape:
+            raise ValueError(f"{file_path} : forme {events.shape}, attendu (4, N)")
+        if events.shape[0] != 4:
+            events = events.T
+        if events.shape[1] == 0:
+            return torch.from_numpy(frames), label
 
-        x = events[:, 0]
-        y = events[:, 1]
-        t = events[:, 2]
-        p = events[:, 3] if events.shape[1] > 3 else np.ones_like(t)
+        x, y, t, p = events.astype(np.int64)
 
         t_min, t_max = t.min(), t.max()
         if t_max > t_min:
@@ -49,12 +50,8 @@ class EDAT24(Dataset):
         y_norm = np.clip((y / 180.0 * 64).astype(int), 0, 63)
         p_norm = (p > 0).astype(int)
 
-        for i in range(len(events)):
-            frames[t_norm[i], p_norm[i], y_norm[i], x_norm[i]] += 1.0
-
-        frames = torch.clamp(frames, 0, 5)
-
-        return frames, label
+        np.add.at(frames, (t_norm, p_norm, y_norm, x_norm), 1.0)
+        return torch.from_numpy(np.clip(frames, 0, 5)), label
 
 
 def custom_collate_fn_edat(batch):

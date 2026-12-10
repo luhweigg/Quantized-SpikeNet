@@ -36,18 +36,21 @@ class STEMNIST(Dataset):
     def __getitem__(self, idx):
         file_path, label = self.samples[idx]
 
-        frames = torch.zeros((self.time_steps, 2, 16, 16), dtype=torch.float32)
+        frames = np.zeros((self.time_steps, 2, 16, 16), dtype=np.float32)
 
         with h5py.File(file_path, "r") as f:
-            if "timestamp" not in f:
-                return frames, label
+            if "spikes" not in f:
+                raise KeyError(f"{file_path} : pas de table « spikes »")
+            spikes = f["spikes"][:]
 
-            t = f["timestamp"][:]
-            taxel = f["taxel ID"][:]
-            p = f["polarity"][:]
+        taxel = spikes["taxel_id"].astype(np.int64)
+        valid = (taxel >= 0) & (taxel < 256)
+        taxel = taxel[valid]
+        t = spikes["timestamp"][valid]
+        p = spikes["polarity"][valid]
 
         if len(t) == 0:
-            return frames, label
+            return torch.from_numpy(frames), label
 
         x = taxel % 16
         y = taxel // 16
@@ -60,11 +63,8 @@ class STEMNIST(Dataset):
 
         p_norm = (p > 0).astype(int)
 
-        for i in range(len(x)):
-            frames[t_norm[i], p_norm[i], y[i], x[i]] += 1.0
-
-        frames = torch.clamp(frames, 0, 5)
-        return frames, label
+        np.add.at(frames, (t_norm, p_norm, y, x), 1.0)
+        return torch.from_numpy(np.clip(frames, 0, 5)), label
 
 
 def custom_collate_fn_stemnist(batch):
