@@ -61,16 +61,18 @@ Datasets are stored in `data/`. Most of them are downloaded automatically by [To
 uv run python download_custom_datasets.py
 ```
 
-N-EPIC-Kitchens must be downloaded manually into `data/N-EPIC-Kitchens/` (files `D1_train.pkl` to `D3_test.pkl` and the `voxels_xy_3/` folder).
+N-EPIC-Kitchens must be downloaded manually into `data/N-EPIC-Kitchens/` (files `D1_train.pkl` to `D3_test.pkl` and the `voxels_xy_3/` folder). Its voxel grids hold real values with the polarity in the sign; the loader turns them into two channels of event counts (rounded positive and negative parts), so that the same input can be sent to SpiNNaker as spikes.
 
 | `--dataset`        | Dataset            | Classes | Source            | Architectures (default first)                                    |
 | :----------------- | :----------------- | :-----: | :---------------- | :--------------------------------------------------------------- |
 | `nmnist`           | N-MNIST            |   10    | Tonic             | SpikingMLP, CompactSpikingCNN, SpikingVGG3/4/5/8, SpikingResNet18/34 |
-| `smnist`           | S-MNIST (spiking sequential MNIST) |   10    | Tonic             | Spiking1DCNN                                                     |
+| `smnist`           | S-MNIST (spiking sequential MNIST) |   10    | Tonic             | Spiking1DCNN, SpikingMLP                                         |
 | `shd`              | Spiking Heidelberg Digits | 20 | Tonic          | Spiking1DCNN, SpikingMLP                                         |
-| `ssc`              | Spiking Speech Commands | 35 | Tonic            | Spiking1DCNN                                                     |
+| `ssc`              | Spiking Speech Commands | 35 | Tonic            | Spiking1DCNN, SpikingMLP                                         |
 | `cifar10_dvs`      | CIFAR10-DVS        |   10    | Tonic             | SpikingVGG4, SpikingMLP, CompactSpikingCNN, SpikingVGG3/8, SpikingResNet18/34 |
-| `dvs_gesture`      | DVS Gesture        |   11    | Tonic             | SpikingVGG5, SpikingMLP, CompactSpikingCNN, SpikingVGG3/4/8, SpikingResNet18/34 |
+| `dvs_gesture`      | DVS Gesture, natively 128x128       |   11    | Tonic             | SpikingVGG5, SpikingMLP, CompactSpikingCNN, SpikingVGG3/4/8, SpikingResNet18/34 |
+| `dvs_gesture_64`   | DVS Gesture, downsampled to 64×64 | 11 | Tonic   | CompactSpikingCNN, SpikingVGG4                                   |
+| `dvs_gesture_32`   | DVS Gesture, downsampled to 32×32 | 11 | Tonic   | CompactSpikingCNN, SpikingVGG4                                   |
 | `dvs_lip`          | DVS-Lip            |   100   | Tonic             | SpikingResNet18, SpikingMLP, CompactSpikingCNN, SpikingVGG3/4/5/8, SpikingResNet34 |
 | `ncaltech101`      | N-Caltech101       |   101   | Tonic             | SpikingVGG5, SpikingMLP, CompactSpikingCNN, SpikingVGG3/4/8, SpikingResNet18/34 |
 | `nepic_kitchens`   | N-EPIC-Kitchens    |    8    | Manual            | SpikingVGG8, SpikingMLP, CompactSpikingCNN, SpikingVGG3/4/5, SpikingResNet18/34 |
@@ -127,16 +129,26 @@ saved_models/<dataset>/run_<architecture>_T<T>_Vth<Vth>_<UTC date>_<UTC time>/
 uv run python massive_sweep.py
 ```
 
+### Selected configurations
+
+`spinnaker_selection.json` lists the (dataset, architecture) pairs kept for the SpiNNaker study, two per dataset, and how each one is deployed: `"spinnaker": "une_carte"` (one board, full grid), `"multicartes"` (several boards, `"boards"` of them, reduced grid `reduced_grid`) or `"emulation"` (too large to load in a reasonable time: emulated only, physical energy estimated). A pair may restrict its own grid with `"grid"`. The pairs marked `"train": true` are (re)trained by `retrain_selection.py` on their grid. A configuration whose most recent run has finished (`<dataset>_quantized.pth` present, and not older than its `valid_since` date) is skipped, an interrupted run is resumed, and the others are trained. A lock file prevents two concurrent launches.
+
+```bash
+uv run python retrain_selection.py --dry-run            # what would be done
+uv run python retrain_selection.py --archive-invalid    # move runs older than valid_since to saved_models_invalides/
+uv run python retrain_selection.py                      # train, by priority (log: retrain_selection.log)
+```
+
 ## Energy evaluation
 
 ```bash
-uv run python extract.py                               # 30 test samples per dataset and T
+uv run python extract.py                               # 30 test samples per dataset and T (or: extract.py <dataset> ...)
 uv run python SpiNNaker/prepare_spinnaker_suite.py     # best checkpoint of each configuration -> spinnaker_plan.json
 uv run python SpiNNaker/theoretical_energy_eval.py     # SOPs and theoretical energy of every model of the plan
 ```
 
 - `extract.py` stores the first 30 samples of each test split, for every `T`, as spike times (`spinnaker_data/<dataset>/T_<T>/`). The same samples are used for the theoretical energy and on SpiNNaker.
-- `prepare_spinnaker_suite.py` keeps, for each (dataset, architecture, `T`, `Vth`), the `model_best.pth` of the most recent run and copies it to `spinnaker_models/`.
+- `prepare_spinnaker_suite.py` keeps, for each (dataset, architecture, `T`, `Vth`), the `model_best.pth` of the most recent finished run (an interrupted run only if no finished one exists) and copies it to `spinnaker_models/`.
 - `theoretical_energy_eval.py` writes `theoretical_energy_results.csv` (one row per model: neurons, synapses, accuracy, SOPs per inference, theoretical energy in joules), with per-run and per-layer details in `theoretical_energy_results_details.csv` and `theoretical_energy_results_per_layer.csv`. SOPs count the synaptic events triggered by the spikes of the network's neurons; add `--include-input-sops` to also count the events of the input layer.
 
 The deployment on SpiNNaker and the measurement of the physical energy are described in [`SpiNNaker/README.md`](SpiNNaker/README.md).

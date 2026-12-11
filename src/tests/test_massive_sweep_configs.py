@@ -13,9 +13,11 @@ CONFIG_DIR = PROJECT_ROOT / "configs"
 DATASET_SHAPES = {
     "cifar10_dvs": {"kind": "2d", "channels": 2, "height": 28, "width": 28},
     "dvs_gesture": {"kind": "2d", "channels": 2, "height": 128, "width": 128},
+    "dvs_gesture_32": {"kind": "2d", "channels": 2, "height": 32, "width": 32},
+    "dvs_gesture_64": {"kind": "2d", "channels": 2, "height": 64, "width": 64},
     "dvs_lip": {"kind": "2d", "channels": 2, "height": 128, "width": 128},
     "ncaltech101": {"kind": "2d", "channels": 2, "height": 128, "width": 128},
-    "nepic_kitchens": {"kind": "2d", "channels": 1, "height": 256, "width": 456},
+    "nepic_kitchens": {"kind": "2d", "channels": 2, "height": 256, "width": 456},
     "nmnist": {"kind": "2d", "channels": 2, "height": 34, "width": 34},
     "shd": {"kind": "1d", "channels": 1, "length": 700},
     "smnist": {"kind": "1d", "channels": 2, "length": 99},
@@ -30,9 +32,11 @@ MLP_INPUT_SIZES = {
     "dvs_gesture": 32768,
     "dvs_lip": 32768,
     "ncaltech101": 32768,
-    "nepic_kitchens": 116736,
+    "nepic_kitchens": 233472,
     "nmnist": 2312,
     "shd": 700,
+    "smnist": 198,
+    "ssc": 700,
 }
 
 

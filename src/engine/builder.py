@@ -5,6 +5,8 @@ from torch.optim.lr_scheduler import CosineAnnealingLR
 from src.data_loaders import (
     get_ceolini_gestures_loaders,
     get_cifar10_dvs_loaders,
+    get_dvs_gesture_32_loaders,
+    get_dvs_gesture_64_loaders,
     get_dvs_gesture_loaders,
     get_dvs_lip_loaders,
     get_edat24_loaders,
@@ -44,6 +46,8 @@ DATA_LOADERS = {
     "ceolini_gestures": get_ceolini_gestures_loaders,
     "cifar10_dvs": get_cifar10_dvs_loaders,
     "dvs_gesture": get_dvs_gesture_loaders,
+    "dvs_gesture_32": get_dvs_gesture_32_loaders,
+    "dvs_gesture_64": get_dvs_gesture_64_loaders,
     "dvs_lip": get_dvs_lip_loaders,
     "edat24": get_edat24_loaders,
     "ncaltech101": get_ncaltech101_loaders,

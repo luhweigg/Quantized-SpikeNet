@@ -7,6 +7,8 @@ ACTIVE_DATASETS = [
     "ceolini_gestures",
     "cifar10_dvs",
     "dvs_gesture",
+    "dvs_gesture_32",
+    "dvs_gesture_64",
     "dvs_lip",
     "edat24",
     "ncaltech101",
@@ -44,6 +46,30 @@ def parse_run_folder(run_folder):
     return parts[1], t_val, vth_val
 
 
+def checkpoint_summary(path):
+    """`best_acc` (précision de test de l'entraînement) et `epoch` d'un model_best.pth."""
+    try:
+        import torch
+    except ImportError:
+        return {}
+    try:
+        checkpoint = torch.load(path, map_location="cpu", weights_only=False)
+    except TypeError:
+        checkpoint = torch.load(path, map_location="cpu")
+    except Exception as exc:  # noqa: BLE001
+        print(f"[!] {path} illisible : {exc}")
+        return {}
+    if not isinstance(checkpoint, dict):
+        return {}
+    summary = {}
+    for key in ("best_acc", "epoch"):
+        value = checkpoint.get(key)
+        if value is not None:
+            value = value.item() if hasattr(value, "item") else value
+            summary[key] = round(float(value), 2) if key == "best_acc" else int(value)
+    return summary
+
+
 def build_clean_suite():
     if os.path.exists(READY_MODELS_DIR):
         shutil.rmtree(READY_MODELS_DIR)
@@ -59,11 +85,22 @@ def build_clean_suite():
             continue
 
         selected_runs = {}
+        finished_keys = set()
         for run_folder in sorted(os.listdir(dataset_path)):
             key = parse_run_folder(run_folder)
-            best_pth = os.path.join(dataset_path, run_folder, "model_best.pth")
-            if key is not None and os.path.isfile(best_pth):
+            run_path = os.path.join(dataset_path, run_folder)
+            best_pth = os.path.join(run_path, "model_best.pth")
+            if key is None or not os.path.isfile(best_pth):
+                continue
+            finished = os.path.isfile(
+                os.path.join(run_path, f"{dataset}_quantized.pth")
+            )
+            if finished or key not in finished_keys:
                 selected_runs[key] = best_pth
+            if finished:
+                finished_keys.add(key)
+        for key in sorted(set(selected_runs) - finished_keys):
+            print(f"[!] {dataset} {key} : aucun run terminé, run interrompu utilisé")
 
         dataset_out_dir = os.path.join(READY_MODELS_DIR, dataset)
         os.makedirs(dataset_out_dir, exist_ok=True)
@@ -88,6 +125,8 @@ def build_clean_suite():
                     "weights_path": dst_pth,
                     "metadata_path": meta_path,
                     "samples": samples,
+                    "run_folder": os.path.basename(os.path.dirname(src_pth)),
+                    **checkpoint_summary(src_pth),
                 }
             )
             count += 1

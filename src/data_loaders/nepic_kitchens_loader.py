@@ -6,9 +6,30 @@ import torch
 from torch.utils.data import DataLoader, Dataset
 
 
+def voxels_to_counts(voxels):
+    """
+    Signed voxel grid -> two channels of non-negative integer event counts.
+
+    The N-EPIC-Kitchens grids hold 3 time bins with the polarity in the sign and
+    real values. A spiking network can only receive event counts, so channel 0 is
+    the rounded positive part and channel 1 the rounded negative part: the same
+    input can then be sent to SpiNNaker as spikes, without approximation.
+    Input (bins, H, W) or (bins, 1, H, W); output (bins, 2, H, W).
+    """
+    voxels = voxels.float()
+    if voxels.ndim == 4 and voxels.shape[1] == 1:
+        voxels = voxels[:, 0]
+    if voxels.ndim != 3:
+        raise ValueError(f"expected (bins, H, W) voxels, got {tuple(voxels.shape)}")
+    positive = torch.round(voxels.clamp(min=0))
+    negative = torch.round((-voxels).clamp(min=0))
+    return torch.stack((positive, negative), dim=1)
+
+
 class NEPICKitchens(Dataset):
     """
-    Dataset loader for N-EPIC Kitchens pre-processed voxel grids.
+    Dataset loader for N-EPIC Kitchens pre-processed voxel grids, as two channels
+    of event counts (see voxels_to_counts).
     """
 
     def __init__(self, root_dir: str, split: str = "train", time_steps: int = 16):
@@ -50,10 +71,10 @@ class NEPICKitchens(Dataset):
         data = np.load(file_path)
         tensor_data = torch.from_numpy(data).float()
 
-        if tensor_data.ndim == 3:
-            tensor_data = tensor_data.unsqueeze(1)
-        elif tensor_data.ndim == 4 and tensor_data.shape[0] == 2:
-            tensor_data = tensor_data.permute(1, 0, 2, 3)
+        if tensor_data.ndim == 4 and tensor_data.shape[0] == 2:
+            tensor_data = torch.round(tensor_data.abs()).permute(1, 0, 2, 3)
+        else:
+            tensor_data = voxels_to_counts(tensor_data)
 
         t_dim = tensor_data.shape[0]
         if t_dim > self.time_steps:

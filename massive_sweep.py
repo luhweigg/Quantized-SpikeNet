@@ -6,6 +6,8 @@ import time
 DATASETS = [
     "cifar10_dvs",
     "dvs_gesture",
+    "dvs_gesture_32",
+    "dvs_gesture_64",
     "dvs_lip",
     "ncaltech101",
     "nepic_kitchens",
@@ -34,6 +36,8 @@ SAFE_PHYSICAL_BATCH = {
     "stemnist": 64,
     "cifar10_dvs": 32,
     "dvs_gesture": 16,
+    "dvs_gesture_32": 64,
+    "dvs_gesture_64": 64,
     "dvs_lip": 16,
     "ncaltech101": 16,
     "nepic_kitchens": 8,

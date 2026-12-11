@@ -62,11 +62,13 @@ SUMMARY_COLUMNS = [
     "provenance_source",
     "input_bits",
     "late_by_population",
+    "lost_by_population",
     "n_boards",
     "peak_ram_gb",
     "convert_s",
     "emulate_s",
     "deploy_s",
+    "model_run",
 ]
 
 DT = 1.0
@@ -117,6 +119,19 @@ class Unsupported(Exception):
 
 class TooLarge(Exception):
     """Le réseau déplié ne tient pas dans le budget de la carte."""
+
+
+def already_done(entry, done):
+    """Réussi dans ce dossier avec le même modèle (une ancienne ligne sans modèle compte)."""
+    model = done.get(tee.run_id_of(entry))
+    return model is not None and model in ("", entry.get("run_folder") or model)
+
+
+def too_large(message, row):
+    """TooLarge qui emporte la ligne de résumé déjà remplie (taille, cœurs, durée)."""
+    exc = TooLarge(message)
+    exc.row = row
+    return exc
 
 
 def leaf_modules(module):
@@ -571,6 +586,15 @@ def spike_buffer_sizes(bursts, max_size=MAX_SPIKE_BUFFER):
     return sizes, too_small
 
 
+def per_population(rows):
+    """`Population:total;…` à partir de lignes (nom de cœur, valeur) de la provenance."""
+    totals = {}
+    for core_name, value in rows:
+        label = str(core_name).split("(")[0].split(":")[0]
+        totals[label] = totals.get(label, 0) + int(value)
+    return ";".join(f"{k}:{v}" for k, v in sorted(totals.items()))
+
+
 def read_losses():
     """
     Somme, sur tous les cœurs, des compteurs de pertes écrits par sPyNNaker dans la base
@@ -611,18 +635,16 @@ def read_losses():
                     ["%" + suffix],
                 )
                 router += int(rows[0][0])
-            rows = reader.run_query(
-                "SELECT core_name, SUM(the_value) FROM core_provenance_view "
-                "WHERE description = ? AND the_value > 0 GROUP BY core_name",
-                [LOSS_COUNTERS["late_spikes"]],
-            )
-        by_population = {}
-        for core_name, value in rows:
-            label = str(core_name).split("(")[0].split(":")[0]
-            by_population[label] = by_population.get(label, 0) + int(value)
-        losses["late_by_population"] = ";".join(
-            f"{k}:{v}" for k, v in sorted(by_population.items())
-        )
+            for column, counter in (
+                ("late_by_population", "late_spikes"),
+                ("lost_by_population", "lost_input_packets"),
+            ):
+                rows = reader.run_query(
+                    "SELECT core_name, SUM(the_value) FROM core_provenance_view "
+                    "WHERE description = ? AND the_value > 0 GROUP BY core_name",
+                    [LOSS_COUNTERS[counter]],
+                )
+                losses[column] = per_population(rows)
         losses["router_lost_packets"] = router
         losses["provenance_source"] = "base"
     except Exception as exc:  # noqa: BLE001
@@ -891,6 +913,7 @@ def evaluate_entry(entry, plan_dir, get_model, args):
         T=entry["T"],
         Vth=entry["Vth"],
         total_samples=len(entry["samples"]),
+        model_run=entry.get("run_folder", ""),
     )
     start = time.time()
     time_steps = int(entry["T"])
@@ -924,8 +947,12 @@ def evaluate_entry(entry, plan_dir, get_model, args):
         n_boards=args.n_boards or "",
         convert_s=round(time.time() - step_start, 1),
     )
+    # Durée simulée, identique à celle que deploy() programme : elle sert aussi aux
+    # estimations d'énergie des réseaux trop gros pour être lancés sur la carte.
+    window = time_steps + max(p["depth"] for p in spec["populations"]) + REST_STEPS
+    row["sim_time_ms"] = float(len(labels) * window)
     if cores > args.max_cores or synapses > args.max_synapses:
-        raise TooLarge(f"{cores} cœurs et {synapses} synapses nécessaires")
+        raise too_large(f"{cores} cœurs et {synapses} synapses nécessaires", row)
 
     reference = []
     with torch.no_grad():
@@ -961,9 +988,10 @@ def evaluate_entry(entry, plan_dir, get_model, args):
     )
     if args.time_scale_factor == "auto":
         if needed is None:
-            raise TooLarge(
+            raise too_large(
                 f"aucun facteur jusqu'à {MAX_TIME_SCALE_FACTOR} ne tient dans "
-                f"{args.max_cores} cœurs"
+                f"{args.max_cores} cœurs",
+                row,
             )
         time_scale_factor = needed
     else:
@@ -994,9 +1022,10 @@ def evaluate_entry(entry, plan_dir, get_model, args):
             f"--time-scale-factor {needed} pour ce run."
         )
     if n_cores > args.max_cores:
-        raise TooLarge(
+        raise too_large(
             f"{n_cores} cœurs nécessaires au facteur {time_scale_factor} "
-            f"(facteur minimal pour tenir : {needed})"
+            f"(facteur minimal pour tenir : {needed})",
+            row,
         )
     per_core = {p: loads[p][core_sizes[p]][1] for p in loads}
     buffer_sizes, too_small = spike_buffer_sizes(per_core, args.max_spike_buffer)
@@ -1168,7 +1197,7 @@ def main(argv=None):
     summary_path = results_dir / (
         "summary_emulation.csv" if args.emulate else "summary_benchmark.csv"
     )
-    done = set()
+    done = {}
     if summary_path.is_file():
         with open(summary_path, newline="", encoding="utf-8") as f:
             reader = csv.DictReader(f)
@@ -1186,8 +1215,9 @@ def main(argv=None):
                 writer.writerows(rows)
             os.replace(upgraded, summary_path)
         last = {r["run_id"]: r for r in rows}
+        # run_id -> run d'entraînement du modèle déployé ("" pour les anciennes lignes)
         done = {
-            run_id
+            run_id: r.get("model_run") or ""
             for run_id, r in last.items()
             if r["status"] == "SUCCESS"
             and not (args.retry_unreliable and r["reliable"] != "True")
@@ -1208,7 +1238,7 @@ def main(argv=None):
         if args.dataset in (None, e["dataset"])
         and args.architecture in (None, e["architecture"])
         and (args.run_id is None or tee.run_id_of(e) in args.run_id)
-        and tee.run_id_of(e) not in done
+        and not already_done(e, done)
     ][: args.limit]
 
     for index, entry in enumerate(entries, start=1):
@@ -1216,7 +1246,8 @@ def main(argv=None):
         try:
             row = evaluate_entry(entry, plan_dir, get_model, args)
         except Exception as exc:  # noqa: BLE001
-            row = dict.fromkeys(SUMMARY_COLUMNS, "")
+            # Un TOO_LARGE garde ce qui était déjà mesuré (taille, cœurs, durée simulée).
+            row = getattr(exc, "row", None) or dict.fromkeys(SUMMARY_COLUMNS, "")
             status = {Unsupported: "UNSUPPORTED", TooLarge: "TOO_LARGE"}.get(
                 type(exc), "EMULATION_ERROR" if args.emulate else "HARDWARE_ERROR"
             )
@@ -1228,6 +1259,7 @@ def main(argv=None):
                 Vth=entry["Vth"],
                 status=status,
                 total_samples=len(entry["samples"]),
+                model_run=entry.get("run_folder", ""),
                 error_msg=f"{type(exc).__name__}: {exc}".replace("\n", " ")[:200],
             )
 

@@ -1,5 +1,6 @@
 import json
 import os
+import sys
 
 import torch
 
@@ -12,10 +13,15 @@ TIME_STEP_MS = 1.0
 OUTPUT_DIR = "./spinnaker_data"
 
 
-def extract_and_save():
+def extract_and_save(datasets=None):
+    """Extrait les échantillons de test ; `datasets` restreint la liste (tous par défaut)."""
     os.makedirs(OUTPUT_DIR, exist_ok=True)
 
-    for dataset in DATA_LOADERS:
+    unknown = sorted(set(datasets or []) - set(DATA_LOADERS))
+    if unknown:
+        raise SystemExit(f"Jeux inconnus : {', '.join(unknown)}")
+
+    for dataset in datasets or DATA_LOADERS:
         print(f"\n{'=' * 50}")
         print(f"EXTRACTION POUR : {dataset.upper()}")
         print(f"{'=' * 50}")
@@ -77,4 +83,6 @@ def extract_and_save():
 
 
 if __name__ == "__main__":
-    extract_and_save()
+    # python extract.py                       -> tous les jeux
+    # python extract.py cifar10_dvs edat24    -> seulement ceux-là
+    extract_and_save(sys.argv[1:] or None)

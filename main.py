@@ -31,6 +31,8 @@ def parse_args():
             "ceolini_gestures",
             "cifar10_dvs",
             "dvs_gesture",
+            "dvs_gesture_32",
+            "dvs_gesture_64",
             "dvs_lip",
             "edat24",
             "ncaltech101",

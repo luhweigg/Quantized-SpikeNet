@@ -1,0 +1,62 @@
+{
+    "description": "Couples (jeu de données, architecture) de l'étude SpiNNaker, 2 par jeu. Par couple : 'train' = à (ré)entraîner par retrain_selection.py ; 'priority' = ordre d'entraînement (1 d'abord) ; 'valid_since' (AAAAMMJJ) = les runs plus anciens ne comptent pas ; 'physical_batch' / 'effective_batch' remplacent la règle de massive_sweep.py ; 'grid' = T et Vth retenus (sinon les 4 x 3 de massive_sweep.py) ; 'spinnaker' = 'une_carte' (grille complète sur 1 carte), 'multicartes' (grille réduite sur 'boards' cartes) ou 'emulation' (grille réduite, émulation seule avec un budget de 'boards' cartes).",
+    "reduced_grid": {"T": [4, 16], "Vth": [1.0]},
+    "datasets": {
+        "nmnist": {
+            "SpikingMLP": {"spinnaker": "une_carte"},
+            "CompactSpikingCNN": {"spinnaker": "une_carte"}
+        },
+        "smnist": {
+            "Spiking1DCNN": {"spinnaker": "une_carte"},
+            "SpikingMLP": {"train": true, "priority": 3, "spinnaker": "une_carte"}
+        },
+        "shd": {
+            "SpikingMLP": {"spinnaker": "une_carte"},
+            "Spiking1DCNN": {"spinnaker": "une_carte"}
+        },
+        "ssc": {
+            "Spiking1DCNN": {"spinnaker": "une_carte"},
+            "SpikingMLP": {"train": true, "priority": 3, "spinnaker": "une_carte"}
+        },
+        "stemnist": {
+            "CompactSpikingCNN": {"train": true, "priority": 3, "valid_since": "20261209", "spinnaker": "une_carte"},
+            "SpikingVGG4": {"train": true, "priority": 3, "valid_since": "20261209", "spinnaker": "une_carte"}
+        },
+        "cifar10_dvs": {
+            "CompactSpikingCNN": {"train": true, "priority": 2, "spinnaker": "une_carte"},
+            "SpikingVGG8": {"spinnaker": "multicartes", "boards": 3}
+        },
+        "dvs_gesture_32": {
+            "CompactSpikingCNN": {"train": true, "priority": 1, "spinnaker": "une_carte"},
+            "SpikingVGG4": {"train": true, "priority": 2, "spinnaker": "multicartes", "boards": 2}
+        },
+        "edat24": {
+            "CompactSpikingCNN": {"train": true, "priority": 4, "valid_since": "20261210", "physical_batch": 16, "effective_batch": 16, "spinnaker": "multicartes", "boards": 4},
+            "SpikingVGG4": {"train": true, "priority": 4, "valid_since": "20261210", "physical_batch": 16, "effective_batch": 16, "spinnaker": "multicartes", "boards": 2}
+        },
+        "ceolini_gestures": {
+            "CompactSpikingCNN": {"spinnaker": "multicartes", "boards": 4},
+            "SpikingVGG4": {"spinnaker": "multicartes", "boards": 8}
+        },
+        "dvs_gesture_64": {
+            "CompactSpikingCNN": {"train": true, "priority": 1, "spinnaker": "multicartes", "boards": 4},
+            "SpikingVGG4": {"train": true, "priority": 2, "spinnaker": "multicartes", "boards": 8}
+        },
+        "ncaltech101": {
+            "SpikingVGG5": {"spinnaker": "multicartes", "boards": 8},
+            "CompactSpikingCNN": {"train": true, "priority": 5, "grid": {"T": [4, 16], "Vth": [1.0]}, "spinnaker": "emulation", "boards": 32}
+        },
+        "dvs_gesture": {
+            "CompactSpikingCNN": {"spinnaker": "emulation", "boards": 32},
+            "SpikingVGG5": {"spinnaker": "emulation", "boards": 32}
+        },
+        "dvs_lip": {
+            "CompactSpikingCNN": {"train": true, "priority": 5, "grid": {"T": [4, 16], "Vth": [1.0]}, "spinnaker": "emulation", "boards": 32},
+            "SpikingVGG5": {"spinnaker": "emulation", "boards": 32}
+        },
+        "nepic_kitchens": {
+            "SpikingVGG5": {"train": true, "priority": 5, "valid_since": "20261211", "grid": {"T": [4, 16], "Vth": [1.0]}, "spinnaker": "emulation", "boards": 32},
+            "SpikingVGG8": {"train": true, "priority": 5, "valid_since": "20261211", "grid": {"T": [4, 16], "Vth": [1.0]}, "spinnaker": "emulation", "boards": 32}
+        }
+    }
+}

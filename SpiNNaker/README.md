@@ -16,6 +16,11 @@ The network run on the board is the trained network itself, unfolded neuron by n
 | `spinnaker_faithful_eval.py` | Converts each model of the plan, emulates it, deploys it on the board and records accuracy and reliability counters |
 | `spinnaker_energy.py` | Reads the sPyNNaker energy reports and builds the final table (theoretical and physical energy) |
 | `run_on_sands.ipynb` | Runs the two previous scripts on SANDS, in the order described below |
+| `selection.py` | Reads `spinnaker_selection.json` (pairs, grids, deployment mode); shared by the scripts below |
+| `pack_for_sands.py` | Packs, for the pairs of `spinnaker_selection.json` only, the plan, the selection, the configs, these scripts, the theoretical results, the weights (state dict only) and the samples into one archive per dataset |
+| `campagne_sands.py` | Runs on SANDS the configurations of the selection, mode by mode (one board, several boards, emulation), skipping those already valid |
+| `diagnostic_sands.py` | Checks on SANDS that the samples and weights are the expected ones (dates, binarised samples, PyTorch accuracy) |
+| `build_results_table.py` | Builds the final table: one row per selected configuration, with accuracy, theoretical energy and SpiNNaker energy (measured, or estimated for emulated networks) |
 
 ## 1. Preparation (workstation)
 
@@ -34,6 +39,27 @@ Then pack everything the board needs:
 ```bash
 tar czf sands_bundle.tar.gz SpiNNaker src configs spinnaker_plan.json spinnaker_models spinnaker_data theoretical_energy_results.csv
 ```
+
+To send only the selected configurations (`spinnaker_selection.json`), with lighter weight files, use instead:
+
+```bash
+uv run python SpiNNaker/pack_for_sands.py        # sands_transfer/maj_plan.tar.gz and one maj_<dataset>.tar.gz per dataset
+```
+
+On SANDS, upload the archives to `work/` and extract each one there (`tar xzf maj_plan.tar.gz`, …). The plan they contain lists the selected configurations only. Then, in a notebook cell with the sPyNNaker kernel, from `work/`:
+
+```python
+%run SpiNNaker/diagnostic_sands.py                  # samples and weights are the expected ones
+%run SpiNNaker/campagne_sands.py liste              # what each step would launch
+%run SpiNNaker/campagne_sands.py une_carte          # pairs that fit on one board
+%run SpiNNaker/campagne_sands.py multicartes        # pairs on several boards, smallest first
+%run SpiNNaker/campagne_sands.py emulation          # pairs too large to load: emulation only
+%run SpiNNaker/build_results_table.py               # resultats_finaux.csv / .xlsx
+```
+
+Each step writes into `results_decembre/` (`--results-dir`) and can be run again: a run already valid with the same trained model (column `model_run`) is skipped, in this folder or, on the board, in `results_spinnaker_v5/` and `results_multicartes/` (`--earlier-results`). A row older than the `model_run` column counts only for a pair that is not retrained, and only if its PyTorch accuracy matches `theoretical_energy_results.csv`. `--only <dataset> ...` restricts a step to some datasets.
+
+The `emulation` step does not use the board, and its memory grows with the number of synapses (about 11 GB for 210 million synapses, so up to about 50 GB for the largest selected networks). It can be run on the workstation instead, from the repository root: `python3 SpiNNaker/campagne_sands.py emulation --results-dir results_ambition`; upload `results_ambition/` to SANDS afterwards, `build_results_table.py` reads it by default.
 
 ## 2. Deployment (SANDS)
 
@@ -102,7 +128,7 @@ Main columns of `summary_benchmark.csv`:
 | `accuracy_emulated_pct`, `accuracy_fixed_point_pct` | Accuracy of the converted network emulated in floating point and in the board's fixed point |
 | `accuracy_pct` | Accuracy on the board |
 | `agreement_fixed_point_pct` | Share of samples for which the board gives the same answer as the fixed-point emulation |
-| `lost_input_packets`, `late_spikes`, `timer_overruns`, `router_lost_packets` | Losses read from the sPyNNaker provenance (`late_by_population` details the late spikes per layer) |
+| `lost_input_packets`, `late_spikes`, `timer_overruns`, `router_lost_packets` | Losses read from the sPyNNaker provenance (`late_by_population` and `lost_by_population` give the late spikes and lost input packets per layer) |
 | `reliable` | `True` when all the loss counters above are zero |
 | `time_scale_factor`, `needed_time_scale_factor`, `n_cores`, `min_neurons_per_core`, `input_bits`, `n_boards` | Deployment settings of the run |
 | `convert_s`, `emulate_s`, `deploy_s`, `peak_ram_gb` | Time spent converting, emulating and running on the board (mapping and loading included), and peak memory of the process since it started |
@@ -123,7 +149,15 @@ where `exec_energy_cores_j` is the execution energy of the active chips and core
 
 Because the static power of the active chips dominates, the physical energy depends mostly on the size of the network (number of chips) and on the execution time, which is proportional to `T` plus the rest steps and to the time scale factor. All runs must therefore use the same factor to be comparable.
 
-The final table can also be rebuilt on the workstation after downloading `results_spinnaker/`:
+**Estimated energy of emulated networks** (`build_results_table.py`). A network that is only emulated has no energy report. Its energy is estimated from what the emulation gives (cores, simulated time, SOPs) and from the runs measured on the board: active chips = cores / median cores per active chip, execution time = simulated time × factor × median ratio of measured to programmed time, energy = 0.35 W × chips × time + median dynamic energy per SOP × SOPs. These rows are marked `estimée (émulation)` in `energie_spinnaker_type`; the calibration used is written in the `Légende` sheet.
+
+```bash
+uv run python SpiNNaker/build_results_table.py --results-dirs results_spinnaker_v5 results_decembre
+```
+
+`resultats_finaux.csv` has one row per selected configuration (status, sizes, boards, accuracies, losses, theoretical and SpiNNaker energy, idle and dynamic parts, time per inference, ratio to the theoretical energy); `resultats_finaux_synthese.csv` has one row per pair. With `openpyxl` installed, both are also written to `resultats_finaux.xlsx` with a legend sheet.
+
+The table of `spinnaker_energy.py` can also be rebuilt on the workstation after downloading `results_spinnaker/`:
 
 ```bash
 uv run python SpiNNaker/spinnaker_energy.py --results-dir results_spinnaker
