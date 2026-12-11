@@ -57,7 +57,7 @@ On SANDS, upload the archives to `work/` and extract each one there (`tar xzf ma
 %run SpiNNaker/build_results_table.py               # resultats_finaux.csv / .xlsx
 ```
 
-Each step writes into `results_decembre/` (`--results-dir`) and can be run again: a run already valid with the same trained model (column `model_run`) is skipped, in this folder or, on the board, in `results_spinnaker_v5/` and `results_multicartes/` (`--earlier-results`). A row older than the `model_run` column counts only for a pair that is not retrained, and only if its PyTorch accuracy matches `theoretical_energy_results.csv`. `--only <dataset> ...` restricts a step to some datasets.
+Each step writes into `results_decembre/` (`--results-dir`) and can be run again: a run already valid with the same trained model (column `model_run`) is skipped, in this folder or, on the board, in `results_spinnaker_v5/` (`--earlier-results`). The runs of `results_multicartes/` (10 December) are not reused: their samples were binarised and their input buffers too small. A row older than the `model_run` column counts only for a pair that is not retrained, and only if its PyTorch accuracy matches `theoretical_energy_results.csv`. `--only <dataset> ...` restricts a step to some datasets.
 
 The `emulation` step does not use the board, and its memory grows with the number of synapses (about 11 GB for 210 million synapses, so up to about 50 GB for the largest selected networks). It can be run on the workstation instead, from the repository root: `python3 SpiNNaker/campagne_sands.py emulation --results-dir results_ambition`; upload `results_ambition/` to SANDS afterwards, `build_results_table.py` reads it by default.
 
@@ -104,7 +104,7 @@ The SpiNNaker results were obtained with a time scale factor of 30 for every run
 - **Output.** The output layer is computed on the host from the spike counts of the last hidden population: logits are the sum over the `T` steps of the output `Linear` layer, as in PyTorch.
 - **Inputs.** Samples are sent one after the other through a `SpikeSourceArray`. Each sample occupies `T` steps, plus one step per layer for the spikes to cross the network and 16 rest steps for the membranes to return to rest. An input channel that emits `c` events in one step is split into one source per bit of `c` (weight `2^j` for bit `j`): the injected current is identical and fewer packets are sent.
 - **Fixed point.** The board stores weights on 16 bits. The scaling of each population is chosen from the largest summed weight seen in emulation, so that inputs neither saturate nor lose their small weights.
-- **Real time.** A core must process all the spikes it receives within one time step, which lasts `time_scale_factor` ms of real time. The script estimates this cost (8 µs per received spike and 0.04 µs per synaptic event, within 80 % of a step) and chooses, for each population, the number of neurons per core (128 to 8) and, with `auto`, the smallest factor (multiple of 10) for which every core keeps up and the network fits on the board. Input buffers are sized from the largest burst seen in emulation (256 to 8192 spikes).
+- **Real time.** A core must process all the spikes it receives within one time step, which lasts `time_scale_factor` ms of real time. The script estimates this cost (8 µs per received spike and 0.04 µs per synaptic event, within 80 % of a step) and chooses, for each population, the number of neurons per core (128 to 8) and, with `auto`, the smallest factor (multiple of 10) for which every core keeps up and the network fits on the board. Input buffers are sized from the largest burst seen in emulation (256 to 8192 spikes). The burst counts every packet routed to the core: SpiNNaker routes spikes per source core, so a core receives all the spikes of each source core that has at least one synapse to it, not only those of the neurons connected to it (`peak_core_packets`).
 
 ## 4. Outputs
 
@@ -131,6 +131,7 @@ Main columns of `summary_benchmark.csv`:
 | `lost_input_packets`, `late_spikes`, `timer_overruns`, `router_lost_packets` | Losses read from the sPyNNaker provenance (`late_by_population` and `lost_by_population` give the late spikes and lost input packets per layer) |
 | `reliable` | `True` when all the loss counters above are zero |
 | `time_scale_factor`, `needed_time_scale_factor`, `n_cores`, `min_neurons_per_core`, `input_bits`, `n_boards` | Deployment settings of the run |
+| `peak_core_spikes`, `peak_core_packets` | Largest number of spikes from connected neurons, and of packets routed, received by one core in one step |
 | `convert_s`, `emulate_s`, `deploy_s`, `peak_ram_gb` | Time spent converting, emulating and running on the board (mapping and loading included), and peak memory of the process since it started |
 
 A run is valid when `reliable` is `True` and `agreement_fixed_point_pct` is at least 90 %.

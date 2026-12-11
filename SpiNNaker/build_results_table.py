@@ -53,9 +53,10 @@ DEFAULT_CALIBRATION = {
     "watts_par_coeur_actif": 6.6e-4,
 }
 MIN_AGREEMENT = 90.0
+# results_multicartes (10/12) n'y est pas : ses runs ont été faits avec des
+# échantillons binarisés et l'ancien dimensionnement des tampons.
 DEFAULT_RESULTS_DIRS = (
     "results_spinnaker_v5",
-    "results_multicartes",
     "results_decembre",
     "results_ambition",
 )

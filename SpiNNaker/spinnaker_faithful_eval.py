@@ -53,6 +53,7 @@ SUMMARY_COLUMNS = [
     "core_cost_ms",
     "peak_core_events",
     "peak_core_spikes",
+    "peak_core_packets",
     "min_neurons_per_core",
     "n_cores",
     "core_overloaded",
@@ -398,7 +399,7 @@ def ring_buffer_shift(max_summed_weight):
     return max(0, math.ceil(math.log2(max_summed_weight * WEIGHT_MARGIN)))
 
 
-def emulate(spec, x, shifts=None):
+def emulate(spec, x, shifts=None, keep_spikes=None):
     """
     Rejoue le réseau converti avec la règle de mise à jour de SpiNNaker.
     x : [T, B, n_entrées] (comptes d'évènements).
@@ -408,6 +409,8 @@ def emulate(spec, x, shifts=None):
     excitatrice et inhibitrice reçue par un neurone en un pas de temps, et par population
     la plus grosse rafale d'évènements qu'elle peut recevoir en un pas (tous les spikes
     émis par la population source pendant ce pas, plus le spike de biais).
+    keep_spikes : dictionnaire rempli, s'il est donné, avec les spikes [T, B, n] de chaque
+    population (pour routed_packets).
     """
     time_steps, batch = x.shape[0], x.shape[1]
     spikes = {0: x.reshape(time_steps, batch, -1).double()}
@@ -469,7 +472,56 @@ def emulate(spec, x, shifts=None):
     logits = readout_logits(
         spec, spikes[spec["readout"]["pre"]].sum(dim=0).numpy(), time_steps
     )
+    if keep_spikes is not None:
+        keep_spikes.update(spikes)
     return logits, peaks, bursts, loads
+
+
+def routed_packets(spec, spikes, core_sizes):
+    """
+    Paquets reçus, au pas le plus chargé, par le cœur le plus chargé de chaque
+    population. SpiNNaker route les spikes par cœur source et non par neurone : un cœur
+    reçoit TOUS les spikes de chaque cœur source dont au moins un neurone lui est
+    connecté, y compris ceux des neurones qui ne lui sont pas connectés. Il les jette
+    ensuite, mais ils passent d'abord par son tampon d'entrée. Compter seulement les
+    neurones connectés sous-estime donc la rafale : c'est ce qui a fait perdre 8,4 M de
+    paquets à la première couche du VGG8 de CIFAR10-DVS le 10/12 (tampon de 512, plus
+    de 1 000 paquets par pas depuis les cœurs d'entrée).
+    spikes : {population: [T, B, n]} (comptes d'évènements), core_sizes : {population:
+    neurones par cœur}. Retourne {population: paquets}, spike de biais compris.
+    """
+    result = {}
+    for proj in spec["projections"]:
+        pre, post = proj["pre"], proj["post"]
+        if post not in core_sizes or pre not in spikes:
+            continue
+        pre_size = (
+            INPUT_NEURONS_PER_CORE
+            if pre == 0
+            else core_sizes.get(pre, NEURONS_PER_CORE)
+        )
+        n_pre = spec["populations"][pre]["size"]
+        n_pre_cores = math.ceil(n_pre / pre_size)
+        n_post_cores = math.ceil(spec["populations"][post]["size"] / core_sizes[post])
+        conns = proj["conns"]
+        pairs = np.unique(
+            (conns[:, 1].astype(np.int64) // core_sizes[post]) * n_pre_cores
+            + conns[:, 0].astype(np.int64) // pre_size
+        )
+        frames = spikes[pre].reshape(-1, n_pre).T  # [n_pré, T × B]
+        per_source_core = torch.zeros(n_pre_cores, frames.shape[1], dtype=torch.float64)
+        per_source_core.index_add_(0, torch.arange(n_pre) // pre_size, frames)
+        matrix = torch.sparse_coo_tensor(
+            np.stack([pairs // n_pre_cores, pairs % n_pre_cores]),
+            np.ones(len(pairs)),
+            (n_post_cores, n_pre_cores),
+            dtype=torch.float64,
+        ).coalesce()
+        packets = (
+            float(torch.sparse.mm(matrix, per_source_core).max()) if len(pairs) else 0.0
+        )
+        result[post] = result.get(post, 0.0) + packets
+    return {post: packets + 1.0 for post, packets in result.items()}
 
 
 def core_loads(conns, pre_spikes):
@@ -970,9 +1022,28 @@ def evaluate_entry(entry, plan_dir, get_model, args):
     row["input_bits"] = n_bits
 
     step_start = time.time()
-    logits, peaks, bursts, loads = emulate(spec, x_hw)
+    kept_spikes = {}
+    logits, peaks, bursts, loads = emulate(spec, x_hw, keep_spikes=kept_spikes)
     emulated = logits.argmax(axis=1)
     row["accuracy_emulated_pct"] = round(100.0 * float((emulated == labels).mean()), 2)
+
+    # Découpage en cœurs (il ne dépend que de `loads`), pour compter les paquets que
+    # chaque cœur recevra vraiment ; les spikes gardés sont libérés juste après.
+    needed = needed_time_scale_factor(
+        spec, loads, args.cost_per_event_us, args.cost_per_spike_us, args.max_cores
+    )
+    time_scale_factor = (
+        needed if args.time_scale_factor == "auto" else int(args.time_scale_factor)
+    )
+    routed = {}
+    if time_scale_factor is not None:
+        core_sizes, overloaded = neurons_per_core(
+            loads, time_scale_factor, args.cost_per_event_us, args.cost_per_spike_us
+        )
+        if args.neurons_per_core:
+            core_sizes = dict.fromkeys(core_sizes, args.neurons_per_core)
+        routed = routed_packets(spec, kept_spikes, core_sizes)
+    kept_spikes.clear()
 
     shifts = {
         index: tuple(ring_buffer_shift(peak) for peak in peak_pair)
@@ -983,24 +1054,12 @@ def evaluate_entry(entry, plan_dir, get_model, args):
     row["emulate_s"] = round(time.time() - step_start, 1)
     row["peak_ram_gb"] = peak_ram_gb()
 
-    needed = needed_time_scale_factor(
-        spec, loads, args.cost_per_event_us, args.cost_per_spike_us, args.max_cores
-    )
-    if args.time_scale_factor == "auto":
-        if needed is None:
-            raise too_large(
-                f"aucun facteur jusqu'à {MAX_TIME_SCALE_FACTOR} ne tient dans "
-                f"{args.max_cores} cœurs",
-                row,
-            )
-        time_scale_factor = needed
-    else:
-        time_scale_factor = int(args.time_scale_factor)
-    core_sizes, overloaded = neurons_per_core(
-        loads, time_scale_factor, args.cost_per_event_us, args.cost_per_spike_us
-    )
-    if args.neurons_per_core:
-        core_sizes = dict.fromkeys(core_sizes, args.neurons_per_core)
+    if time_scale_factor is None:
+        raise too_large(
+            f"aucun facteur jusqu'à {MAX_TIME_SCALE_FACTOR} ne tient dans "
+            f"{args.max_cores} cœurs",
+            row,
+        )
     n_cores = count_cores(spec, core_sizes)
     worst_ms = worst_cost_ms(
         loads, core_sizes, args.cost_per_event_us, args.cost_per_spike_us
@@ -1011,6 +1070,7 @@ def evaluate_entry(entry, plan_dir, get_model, args):
         core_cost_ms=round(worst_ms, 2),
         peak_core_events=int(max(loads[p][core_sizes[p]][0] for p in loads)),
         peak_core_spikes=int(max(loads[p][core_sizes[p]][1] for p in loads)),
+        peak_core_packets=int(max(routed.values(), default=0)),
         min_neurons_per_core=min(core_sizes.values()),
         n_cores=n_cores,
         core_overloaded=bool(overloaded),
@@ -1027,7 +1087,9 @@ def evaluate_entry(entry, plan_dir, get_model, args):
             f"(facteur minimal pour tenir : {needed})",
             row,
         )
-    per_core = {p: loads[p][core_sizes[p]][1] for p in loads}
+    # Tampon d'entrée : les paquets routés vers le cœur (voir routed_packets), pas
+    # seulement les spikes des neurones qui lui sont connectés.
+    per_core = {p: max(loads[p][core_sizes[p]][1], routed.get(p, 0.0)) for p in loads}
     buffer_sizes, too_small = spike_buffer_sizes(per_core, args.max_spike_buffer)
     row.update(
         peak_burst_events=int(max(bursts.values())),

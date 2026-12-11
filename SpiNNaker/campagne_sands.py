@@ -11,7 +11,8 @@ cellule (le noyau ne fait qu'une chose à la fois) :
     %run SpiNNaker/campagne_sands.py emulation     # couples "emulation" : émulation seule
 
 Options : --only <jeu> ... ; --results-dir (défaut results_decembre) ;
---earlier-results (défaut results_spinnaker_v5 results_multicartes).
+--earlier-results (défaut results_spinnaker_v5 ; pas results_multicartes, dont
+les runs du 10/12 ont des échantillons binarisés et des tampons trop petits).
 Un run déjà réussi (SUCCESS fiable sur la carte, EMULATED en émulation) avec le modèle
 du plan, dans l'un de ces dossiers (--results-dir seul pour l'émulation), est sauté :
 une étape interrompue se relance telle quelle. Une ligne plus ancienne que la colonne
@@ -131,7 +132,7 @@ def parse_args(argv=None):
         "--earlier-results",
         nargs="*",
         type=Path,
-        default=[Path("results_spinnaker_v5"), Path("results_multicartes")],
+        default=[Path("results_spinnaker_v5")],
         help="Dossiers de résultats plus anciens dont les runs valides comptent",
     )
     parser.add_argument("--plan", type=Path, default=Path("spinnaker_plan.json"))
